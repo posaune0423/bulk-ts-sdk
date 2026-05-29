@@ -1,6 +1,7 @@
 import { assert } from "@std/assert";
 import { BulkClient } from "../../src/client.ts";
 import { getEnv } from "../helpers/env.ts";
+import { restingBuyPrice, restingOidFromOrderResponse } from "./helpers.ts";
 
 const env = getEnv();
 const client = new BulkClient({
@@ -9,45 +10,71 @@ const client = new BulkClient({
   privateKey: env.MAIN_WALLET_PRIVATE_KEY,
 });
 
-type TickerWsMessage = { topic: string; data: { lastPrice: number } };
+type TickerWsMessage = { topic: string; data: { ticker?: { lastPrice?: number }; lastPrice?: number } };
 type CandleWsMessage = { topic: string };
+
+async function withTimeout<T>(promise: Promise<T>, message: string, timeoutMs = 10000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 Deno.test("E2E: WebSocket - Connection & Subscriptions", async () => {
   await client.ws.connect();
+  let orderId: string | undefined;
 
-  // 1. Ticker Subscription
-  const tickerPromise = new Promise<TickerWsMessage>((resolve) => {
-    client.ws.subscribe({ type: "ticker", symbol: "BTC-USD" }, (msg: unknown) => {
-      if ((msg as TickerWsMessage).topic === "ticker.BTC-USD") resolve(msg as TickerWsMessage);
+  try {
+    // 1. Ticker Subscription
+    const tickerPromise = new Promise<TickerWsMessage>((resolve) => {
+      client.ws.subscribe({ type: "ticker", symbol: "BTC-USD" }, (msg: unknown) => {
+        if ((msg as TickerWsMessage).topic === "ticker.BTC-USD") resolve(msg as TickerWsMessage);
+      });
     });
-  });
 
-  const tickerMsg = await Promise.race([
-    tickerPromise,
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Ticker timeout")), 10000)),
-  ]);
-  assert(tickerMsg !== undefined);
-  assert(typeof tickerMsg.data.lastPrice === "number");
+    const tickerMsg = await withTimeout(tickerPromise, "Ticker timeout");
+    assert(tickerMsg !== undefined);
+    assert(typeof (tickerMsg.data.ticker?.lastPrice ?? tickerMsg.data.lastPrice) === "number");
 
-  // 2. Candle Subscription
-  const candlePromise = new Promise<CandleWsMessage>((resolve) => {
-    client.ws.subscribe({ type: "candle", symbol: "BTC-USD", interval: "1m" }, (msg: unknown) => {
-      if ((msg as CandleWsMessage).topic === "candle.BTC-USD.1m") resolve(msg as CandleWsMessage);
+    // 2. Candle Subscription
+    const candlePromise = new Promise<CandleWsMessage>((resolve) => {
+      client.ws.subscribe({ type: "candle", symbol: "BTC-USD", interval: "1m" }, (msg: unknown) => {
+        if ((msg as CandleWsMessage).topic === "candle.BTC-USD.1m") resolve(msg as CandleWsMessage);
+      });
     });
-  });
 
-  const candleMsg = await Promise.race([
-    candlePromise,
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Candle timeout")), 10000)),
-  ]);
-  assert(candleMsg !== undefined);
+    const candleMsg = await withTimeout(candlePromise, "Candle timeout");
+    assert(candleMsg !== undefined);
 
-  // 3. WS Post (cancelAll)
-  const response = await client.trade.cancelAll(
-    { symbols: ["BTC-USD"] },
-    { via: "ws", throwOnReject: false },
-  );
-  assert(response.status === "ok");
+    // 3. WS Post (place and cancel one order)
+    const price = await restingBuyPrice(client, "BTC-USD");
+    const order = await client.trade.placeLimitOrder(
+      { symbol: "BTC-USD", side: "buy", price, size: 0.001, tif: "ALO" },
+      { via: "ws" },
+    );
+    orderId = restingOidFromOrderResponse(order);
+    assert(orderId !== undefined, "WS order should rest on the book");
 
-  await client.ws.close();
+    const cancel = await client.trade.cancelOrder(
+      { symbol: "BTC-USD", orderId },
+      { via: "ws", throwOnReject: false },
+    );
+    assert(cancel.status === "ok");
+    orderId = undefined;
+  } finally {
+    if (orderId !== undefined) {
+      await client.trade.cancelOrder(
+        { symbol: "BTC-USD", orderId },
+        { via: "ws", throwOnReject: false },
+      );
+    }
+    await client.ws.close();
+  }
 });

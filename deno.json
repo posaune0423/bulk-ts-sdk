@@ -30,8 +30,9 @@
     "@std/assert": "jsr:@std/assert@1",
     "@std/testing": "jsr:@std/testing@1",
     "@std/async": "jsr:@std/async@1",
+    "@std/encoding": "jsr:@std/encoding@1",
     "valibot": "npm:valibot@^0.42.1",
-    "bulk-keychain": "npm:bulk-keychain@^0.1.16",
+    "bulk-keychain": "npm:bulk-keychain@^0.1.17",
     "openapi-typescript": "npm:openapi-typescript@^7.4.1"
   },
   "lint": {

@@ -163,19 +163,19 @@ Important naming rule:
 - `accountPublicKey` is the account being queried or acted on.
 - The SDK config and client property are both `accountPublicKey`.
 
-## Native signing limitation for agent wallets
+## Agent wallet target-account signing
 
 Agent wallet registration/removal is supported through `client.trade.manageAgentWallet()`.
 
-Order signing for a separate target account is guarded locally until the native `bulk-keychain` signer can sign the target
-account into the signature. Current behavior:
+Order signing for a separate target account is supported for registered agent wallets. Current behavior:
 
 - `new BulkClient({ privateKey: AGENT_WALLET_PRIVATE_KEY, accountPublicKey: MAIN_WALLET_PUBLIC_KEY })` constructs.
 - `client.accountPublicKey` returns the main wallet public key.
-- `placeLimitOrder`, `placeMarketOrder`, `cancelOrder`, `cancelAll`, and `batch` throw before submission if the target
-  `accountPublicKey` differs from the native signer pubkey.
-- The error message contains: `target-account signing support`.
-- `manageAgentWallet` uses native `signAgentWallet(agent, remove)` and is not blocked by that guard.
+- `placeLimitOrder`, `placeMarketOrder`, `cancelOrder`, `cancelAll`, and `batch` submit transactions with
+  `account = MAIN_WALLET_PUBLIC_KEY` and `signer = derived agent wallet public key`.
+- `manageAgentWallet` must be called from a client configured with the main-wallet signing key. It uses native
+  `signAgentWallet(agent, remove)` with that configured signer and fails fast if called through an agent-wallet
+  target-account signer.
 
 Reference: https://docs.bulk.trade/api-reference/manageAgentWallet
 
@@ -409,8 +409,9 @@ Implementation: `src/signing/keychain_signer.ts`.
 - `signGroup(inputs)` and `signAll(inputs)` accept order/cancel inputs only
 - `nextNonce()` is monotonic so rapid signing cannot reuse a nonce
 
-Do not mutate signed transactions after native signing to force a different target account; that produces invalid
-signatures.
+Do not mutate signed transactions after signing to force a different target account; that produces invalid signatures.
+When `accountPublicKey` differs from the signer pubkey, the SDK prepares the transaction with explicit `account` and
+`signer`, signs the prepared message with the agent private key, then finalizes it for submission.
 
 ## Errors
 

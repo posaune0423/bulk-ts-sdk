@@ -3,12 +3,7 @@ import { BulkTransactionRejectedError } from "../../src/errors.ts";
 import { BulkClient } from "../../src/client.ts";
 import type { OrderResponse } from "../../src/types/trade.ts";
 import { getEnv } from "../helpers/env.ts";
-
-function restingOidFromOrderResponse(order: OrderResponse): string | undefined {
-  const first = order.response.data.statuses[0];
-  if (!first || !("resting" in first) || !first.resting) return undefined;
-  return first.resting.oid;
-}
+import { restingBuyPrice, restingOidFromOrderResponse } from "./helpers.ts";
 
 const env = getEnv();
 const client = new BulkClient({
@@ -19,10 +14,11 @@ const client = new BulkClient({
 
 Deno.test("E2E: Trade - Limit Order Flow", async () => {
   // 1. Create a limit order far from market price
+  const price = await restingBuyPrice(client, "BTC-USD");
   const order = await client.trade.placeLimitOrder({
     symbol: "BTC-USD",
     side: "buy",
-    price: 50000,
+    price,
     size: 0.001,
     tif: "GTC",
   });
