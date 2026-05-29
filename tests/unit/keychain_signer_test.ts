@@ -202,6 +202,16 @@ Deno.test("KeychainSigner - rejects agent wallet signing when native binding lac
   );
 });
 
+Deno.test("KeychainSigner - rejects agent wallet management from target-account signer", () => {
+  const signer = KeychainSigner.fromPrivateKey(DUMMY_PRIVATE_KEY, TARGET_ACCOUNT_PUBLIC_KEY);
+
+  assertThrows(
+    () => signer.sign({ type: "agentWalletCreation", agent: "agent-public-key", remove: false }),
+    Error,
+    "main-wallet signing key",
+  );
+});
+
 Deno.test("normalizeSignedTransaction - falls back to an empty action list for invalid encoded actions", () => {
   const normalized = normalizeSignedTransaction({
     actions: "not-json",

@@ -1,6 +1,7 @@
 import { assert } from "@std/assert";
 import { BulkClient } from "../../src/client.ts";
 import { getEnv } from "../helpers/env.ts";
+import { restingBuyPrice, restingOidFromOrderResponse } from "./helpers.ts";
 
 const env = getEnv();
 const client = new BulkClient({
@@ -28,6 +29,7 @@ async function withTimeout<T>(promise: Promise<T>, message: string, timeoutMs = 
 
 Deno.test("E2E: WebSocket - Connection & Subscriptions", async () => {
   await client.ws.connect();
+  let orderId: string | undefined;
 
   try {
     // 1. Ticker Subscription
@@ -51,13 +53,28 @@ Deno.test("E2E: WebSocket - Connection & Subscriptions", async () => {
     const candleMsg = await withTimeout(candlePromise, "Candle timeout");
     assert(candleMsg !== undefined);
 
-    // 3. WS Post (cancelAll)
-    const response = await client.trade.cancelAll(
-      { symbols: ["BTC-USD"] },
+    // 3. WS Post (place and cancel one order)
+    const price = await restingBuyPrice(client, "BTC-USD");
+    const order = await client.trade.placeLimitOrder(
+      { symbol: "BTC-USD", side: "buy", price, size: 0.001, tif: "ALO" },
+      { via: "ws" },
+    );
+    orderId = restingOidFromOrderResponse(order);
+    assert(orderId !== undefined, "WS order should rest on the book");
+
+    const cancel = await client.trade.cancelOrder(
+      { symbol: "BTC-USD", orderId },
       { via: "ws", throwOnReject: false },
     );
-    assert(response.status === "ok");
+    assert(cancel.status === "ok");
+    orderId = undefined;
   } finally {
+    if (orderId !== undefined) {
+      await client.trade.cancelOrder(
+        { symbol: "BTC-USD", orderId },
+        { via: "ws", throwOnReject: false },
+      );
+    }
     await client.ws.close();
   }
 });

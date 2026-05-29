@@ -382,6 +382,48 @@ Deno.test("WsClient - id-less error rejects pending post immediately", async () 
   }
 });
 
+Deno.test("WsClient - id-bearing error rejects only the matching pending post", () => {
+  const client = new WsClient({ url: "ws://localhost:8080", timeoutMs: 1000 });
+  const internals = client as unknown as {
+    pendingPosts: Map<
+      number,
+      {
+        resolve: (response: unknown) => void;
+        reject: (error: unknown) => void;
+        timer: ReturnType<typeof setTimeout>;
+      }
+    >;
+    handleMessage(data: string): void;
+  };
+
+  let firstRejection = "";
+  let secondRejection = "";
+  const firstTimer = setTimeout(() => undefined, 1000);
+  internals.pendingPosts.set(1, {
+    resolve: () => undefined,
+    reject: (error) => {
+      firstRejection = String(error);
+    },
+    timer: firstTimer,
+  });
+  internals.pendingPosts.set(2, {
+    resolve: () => undefined,
+    reject: (error) => {
+      secondRejection = String(error);
+    },
+    timer: setTimeout(() => undefined, 1000),
+  });
+
+  internals.handleMessage(JSON.stringify({ type: "error", id: 2, error: { message: "second failed" } }));
+
+  assertEquals(firstRejection, "");
+  assertEquals(secondRejection.includes("second failed"), true);
+  assertEquals(internals.pendingPosts.has(1), true);
+  assertEquals(internals.pendingPosts.has(2), false);
+  clearTimeout(firstTimer);
+  internals.pendingPosts.delete(1);
+});
+
 Deno.test("WsClient - post stringifies order decimal fields for WS payloads only", async () => {
   const originalWebSocket = globalThis.WebSocket;
   // deno-lint-ignore no-explicit-any

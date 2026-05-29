@@ -1,8 +1,8 @@
 import { assert, assertEquals } from "@std/assert";
 import { BulkClient } from "../../src/client.ts";
 import { KeychainSigner } from "../../src/signing/keychain_signer.ts";
-import type { OrderResponse } from "../../src/types/trade.ts";
 import { getEnv } from "../helpers/env.ts";
+import { restingBuyPrice, restingOidFromOrderResponse } from "./helpers.ts";
 
 const env = getEnv();
 
@@ -13,12 +13,6 @@ type AccountWithAgentWallets = {
 async function getAgentWallets(client: BulkClient, accountPublicKey: string): Promise<string[]> {
   const account = await client.account.fullAccount(accountPublicKey);
   return (account as AccountWithAgentWallets).authorizedAgentWallets ?? [];
-}
-
-function restingOidFromOrderResponse(order: OrderResponse): string | undefined {
-  const first = order.response.data.statuses[0];
-  if (!first || !("resting" in first) || !first.resting) return undefined;
-  return first.resting.oid;
 }
 
 async function waitForAgentPresence(
@@ -127,10 +121,11 @@ Deno.test({
 
       // 4. Verify Agent Wallet can place and cancel an order for the Main Wallet account.
       console.log("Placing target-account order with Agent Wallet...");
+      const price = await restingBuyPrice(agentClient, "BTC-USD");
       const order = await agentClient.trade.placeLimitOrder({
         symbol: "BTC-USD",
         side: "buy",
-        price: 50000.5,
+        price,
         size: 0.001,
         tif: "ALO",
       });

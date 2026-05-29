@@ -64,10 +64,12 @@ public API は root client に集約しますが、内部実装は module ごと
 
 ### 3. No custom signing serialization
 
-SDK は Bulk transaction signing internals を再実装しません。 以下はすべて `bulk-keychain` に委譲します。
+SDK は Bulk transaction signing internals を独自formatでは再実装しません。 以下は原則 `bulk-keychain` に委譲します。
 
 - canonical serialization
-- signature generation
+- signature generation。target account が signer と異なる場合は `bulk-keychain` の prepare/finalize helper で `account`
+  と `signer` を分けたmessageを作り、SDKはそのmessageに対するlocal Ed25519 signatureを生成してから normalized signed
+  transaction として扱う
 - order id generation
 - transaction bytes generation
 - price / size fixed-point encoding SDK の責務は以下です。

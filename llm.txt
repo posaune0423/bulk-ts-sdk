@@ -173,8 +173,9 @@ Order signing for a separate target account is supported for registered agent wa
 - `client.accountPublicKey` returns the main wallet public key.
 - `placeLimitOrder`, `placeMarketOrder`, `cancelOrder`, `cancelAll`, and `batch` submit transactions with
   `account = MAIN_WALLET_PUBLIC_KEY` and `signer = derived agent wallet public key`.
-- `manageAgentWallet` uses native `signAgentWallet(agent, remove)` and signs with the main wallet that owns the agent
-  registration.
+- `manageAgentWallet` must be called from a client configured with the main-wallet signing key. It uses native
+  `signAgentWallet(agent, remove)` with that configured signer and fails fast if called through an agent-wallet
+  target-account signer.
 
 Reference: https://docs.bulk.trade/api-reference/manageAgentWallet
 

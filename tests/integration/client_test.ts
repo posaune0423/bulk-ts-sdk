@@ -998,7 +998,11 @@ Deno.test("Integration: BulkClient - Trade API maps rejected WebSocket responses
   const wsPostStub = stub(
     client.ws,
     "post",
-    () => Promise.resolve({ status: "error", response: { type: "order", data: { statuses: [] } } }),
+    () =>
+      Promise.resolve({
+        status: "error",
+        response: { type: "order", data: { statuses: [{ rejectedInvalid: { reason: "insufficient margin" } }] } },
+      }),
   );
 
   try {
@@ -1015,7 +1019,7 @@ Deno.test("Integration: BulkClient - Trade API maps rejected WebSocket responses
           { via: "ws" },
         ),
       BulkTransactionRejectedError,
-      "Transaction rejected",
+      "insufficient margin",
     );
 
     const response = await client.trade.submit(

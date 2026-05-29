@@ -78,6 +78,11 @@ export class KeychainSigner {
 
   sign(input: KeychainSignInput): SignedTransaction {
     if (input.type === "agentWalletCreation") {
+      if (this.shouldSignForTargetAccount()) {
+        throw new Error(
+          "manageAgentWallet must be signed by the main-wallet signing key, not an agent-wallet target-account signer.",
+        );
+      }
       if (!supportsAgentWalletSigning(this.nativeSigner)) {
         throw new Error("Native bulk-keychain signer does not support agent wallet signing.");
       }

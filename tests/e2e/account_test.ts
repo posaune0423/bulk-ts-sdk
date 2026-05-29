@@ -4,6 +4,7 @@ import { BulkHttpError } from "../../src/errors.ts";
 import { getEnv } from "../helpers/env.ts";
 
 const env = getEnv();
+const STAGING_API_URL = "https://staging-api.bulk.trade/api/v1";
 const client = new BulkClient({
   httpUrl: env.BULK_HTTP_URL,
   wsUrl: env.BULK_WS_URL,
@@ -63,7 +64,7 @@ Deno.test("E2E: Account - feeTier", async () => {
     if (
       error instanceof BulkHttpError &&
       error.status === 500 &&
-      env.BULK_HTTP_URL === "https://staging-api.bulk.trade/api/v1"
+      env.BULK_HTTP_URL === STAGING_API_URL
     ) {
       console.info("Skipping feeTier E2E: staging feeTier currently returns HTTP 500.");
       return;

@@ -56,16 +56,24 @@ export class WsClient {
       };
 
       try {
-        this.ws = new WebSocket(this.config.url);
-        this.ws.onopen = () => settle(resolve);
-        this.ws.onerror = (event) => {
+        const socket = new WebSocket(this.config.url);
+        this.ws = socket;
+        socket.onopen = () => {
+          if (this.ws !== socket) return;
+          settle(resolve);
+        };
+        socket.onerror = (event) => {
+          if (this.ws !== socket) return;
           const message = (event as ErrorEvent).message || "Unknown error";
           settle(() => reject(new BulkWsError(`WebSocket error: ${message}`)));
         };
-        this.ws.onmessage = (event) => this.handleMessage(event.data);
-        this.ws.onclose = () => {
+        socket.onmessage = (event) => {
+          if (this.ws === socket) this.handleMessage(event.data);
+        };
+        socket.onclose = () => {
+          if (this.ws !== socket) return;
           settle(() => reject(new BulkWsError("WebSocket closed before open")));
-          this.handleClose();
+          this.handleClose(socket);
         };
       } catch (error) {
         if (!settled) {
@@ -85,7 +93,7 @@ export class WsClient {
     if (!ws) return Promise.resolve();
 
     if (ws.readyState === WebSocket.CLOSED) {
-      this.handleClose();
+      this.handleClose(ws);
       return Promise.resolve();
     }
 
@@ -93,7 +101,7 @@ export class WsClient {
       const resolveClosed = () => {
         ws.removeEventListener("close", resolveClosed);
         ws.removeEventListener("error", resolveClosed);
-        this.handleClose();
+        this.handleClose(ws);
         resolve();
       };
       ws.addEventListener("close", resolveClosed, { once: true });
@@ -283,11 +291,27 @@ export class WsClient {
     const code = typeof error?.code === "number" || typeof error?.code === "string" ? ` ${error.code}` : "";
     const wsError = new BulkWsError(`WebSocket error${code}: ${messageText}`);
 
-    for (const [id, pending] of this.pendingPosts) {
-      clearTimeout(pending.timer);
-      this.pendingPosts.delete(id);
-      pending.reject(wsError);
+    if (typeof message.id === "number") {
+      const pending = this.pendingPosts.get(message.id);
+      if (pending) {
+        this.rejectPendingPost(message.id, pending, wsError);
+      }
+      return;
     }
+
+    for (const [id, pending] of this.pendingPosts) {
+      this.rejectPendingPost(id, pending, wsError);
+    }
+  }
+
+  private rejectPendingPost(
+    id: number,
+    pending: { reject: (error: unknown) => void; timer: ReturnType<typeof setTimeout> },
+    error: BulkWsError,
+  ): void {
+    clearTimeout(pending.timer);
+    this.pendingPosts.delete(id);
+    pending.reject(error);
   }
 
   private toWsTransaction(tx: SignedTransaction): SignedTransaction {
@@ -360,7 +384,8 @@ export class WsClient {
     return true;
   }
 
-  private handleClose(): void {
+  private handleClose(socket = this.ws): void {
+    if (socket !== this.ws) return;
     this.connectPromise = null;
     // Reject all pending posts
     for (const [_id, pending] of this.pendingPosts) {
