@@ -31,8 +31,8 @@ e2e testは`.env`から実際のwalletを使用して、applicationで実際に�
 | `MULTISIG_PUBKEY`          | No       | Existing multisig account pubkey for `multisigProposals` success-path E2E. |
 
 In SDK config, `privateKey` is always the signing key. `accountPublicKey` is only needed when `privateKey` is an agent
-wallet key and the client should act on behalf of a main account. Target-account order signing must be supported by the
-native `bulk-keychain` binding; otherwise the SDK fails locally before submitting a bad signature.
+wallet key and the client should act on behalf of a main account. Agent-wallet E2E requires both
+`AGENT_WALLET_PRIVATE_KEY` and `MAIN_WALLET_PUBLIC_KEY`; registration cleanup still uses `MAIN_WALLET_PRIVATE_KEY`.
 
 ## App endpoint E2E coverage
 

@@ -4,7 +4,8 @@ import { BulkClient } from "../../src/client.ts";
 import { BulkDecodeError, BulkTransactionRejectedError } from "../../src/errors.ts";
 
 const DUMMY_PRIVATE_KEY = "J1vPZ1J1vPZ1J1vPZ1J1vPZ1J1vPZ1J1vPZ1J1vPZ1J1";
-const TARGET_ACCOUNT_PUBLIC_KEY = "synthetic-target-account-public-key";
+const DUMMY_SIGNER_PUBLIC_KEY = "JBUKNNfH8HsWadjZhagVbFcxn3XBiHnf2VmHjRXnqwK4";
+const TARGET_ACCOUNT_PUBLIC_KEY = "FutbP5VsfSpkEmPi5CYTNxogQbTq6FmCt47PbW6aygRx";
 
 Deno.test("Integration: BulkClient - Market API (GET)", async () => {
   const client = new BulkClient({
@@ -688,25 +689,96 @@ Deno.test("Integration: BulkClient - exposes explicit accountPublicKey without s
   assertEquals(removedAlias in client, false);
 });
 
-Deno.test("Integration: BulkClient - rejects target account signing when native keychain cannot sign it", async () => {
+Deno.test("Integration: BulkClient - signs generated trading actions for target account with agent signer", async () => {
   const client = new BulkClient({
     httpUrl: "https://api.example.com",
     privateKey: DUMMY_PRIVATE_KEY,
     accountPublicKey: TARGET_ACCOUNT_PUBLIC_KEY,
   });
 
+  const fetchStub = stub(globalThis, "fetch", () =>
+    Promise.resolve(
+      new Response(JSON.stringify({ status: "ok", response: { type: "order", data: { statuses: [] } } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    ));
+
   assertEquals(client.accountPublicKey, TARGET_ACCOUNT_PUBLIC_KEY);
-  await assertRejects(
-    () =>
-      client.trade.placeLimitOrder({
+  try {
+    const response = await client.trade.placeLimitOrder({
+      symbol: "BTC-USD",
+      side: "buy",
+      price: 100000,
+      size: 0.1,
+    });
+
+    assertEquals(response.status, "ok");
+    const requestInit = fetchStub.calls[0].args[1] as { body?: string };
+    assertExists(requestInit.body);
+    const body = JSON.parse(requestInit.body);
+    assertEquals(body.account, TARGET_ACCOUNT_PUBLIC_KEY);
+    assertEquals(body.signer, DUMMY_SIGNER_PUBLIC_KEY);
+    assertEquals(body.actions, [
+      {
+        l: {
+          c: "BTC-USD",
+          b: true,
+          px: 100000,
+          sz: 0.1,
+          tif: "GTC",
+          r: false,
+          i: false,
+        },
+      },
+    ]);
+    assertEquals(typeof body.signature, "string");
+  } finally {
+    fetchStub.restore();
+  }
+});
+
+Deno.test("Integration: BulkClient - batches generated trading actions for target account with agent signer", async () => {
+  const client = new BulkClient({
+    httpUrl: "https://api.example.com",
+    privateKey: DUMMY_PRIVATE_KEY,
+    accountPublicKey: TARGET_ACCOUNT_PUBLIC_KEY,
+  });
+
+  const fetchStub = stub(globalThis, "fetch", () =>
+    Promise.resolve(
+      new Response(JSON.stringify({ status: "ok", response: { type: "order", data: { statuses: [] } } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    ));
+
+  try {
+    const response = await client.trade.batch([
+      {
+        type: "order",
         symbol: "BTC-USD",
-        side: "buy",
+        isBuy: true,
         price: 100000,
         size: 0.1,
-      }),
-    Error,
-    "target-account signing support",
-  );
+        reduceOnly: false,
+        iso: false,
+        orderType: { type: "limit", tif: "GTC" },
+      },
+      { type: "cancelAll", symbols: ["BTC-USD"] },
+    ]);
+
+    assertEquals(response.status, "ok");
+    const requestInit = fetchStub.calls[0].args[1] as { body?: string };
+    assertExists(requestInit.body);
+    const body = JSON.parse(requestInit.body);
+    assertEquals(body.account, TARGET_ACCOUNT_PUBLIC_KEY);
+    assertEquals(body.signer, DUMMY_SIGNER_PUBLIC_KEY);
+    assertEquals(body.actions.length, 2);
+    assertEquals(body.actions[1], { cxa: { c: ["BTC-USD"] } });
+  } finally {
+    fetchStub.restore();
+  }
 });
 
 Deno.test("Integration: BulkClient - signing nonce is monotonic within same millisecond", async () => {
@@ -880,6 +952,83 @@ Deno.test("Integration: BulkClient - Trade API submits signed transactions over 
     assertEquals(wsPostStub.calls.length, 1);
     assertEquals(wsPostStub.calls[0].args[0].actions, [{ type: "order" }]);
     assertEquals(wsPostStub.calls[0].args[1], { timeoutMs: 123 });
+  } finally {
+    wsPostStub.restore();
+  }
+});
+
+Deno.test("Integration: BulkClient - Trade API routes generated limit orders over WebSocket", async () => {
+  const client = new BulkClient({
+    httpUrl: "https://api.example.com",
+    privateKey: DUMMY_PRIVATE_KEY,
+  });
+  const wsPostStub = stub(
+    client.ws,
+    "post",
+    () => Promise.resolve({ status: "ok", response: { type: "order", data: { statuses: [] } } }),
+  );
+
+  try {
+    const response = await client.trade.placeLimitOrder(
+      {
+        symbol: "BTC-USD",
+        side: "buy",
+        price: 100000,
+        size: 0.1,
+        tif: "ALO",
+      },
+      { via: "ws", timeoutMs: 123 },
+    );
+
+    assertEquals(response.status, "ok");
+    assertEquals(wsPostStub.calls.length, 1);
+    assertEquals(wsPostStub.calls[0].args[0].actions, [
+      { l: { c: "BTC-USD", b: true, px: 100000, sz: 0.1, tif: "ALO", r: false, i: false } },
+    ]);
+    assertEquals(wsPostStub.calls[0].args[1], { timeoutMs: 123 });
+  } finally {
+    wsPostStub.restore();
+  }
+});
+
+Deno.test("Integration: BulkClient - Trade API maps rejected WebSocket responses through throwOnReject", async () => {
+  const client = new BulkClient({
+    httpUrl: "https://api.example.com",
+  });
+  const wsPostStub = stub(
+    client.ws,
+    "post",
+    () => Promise.resolve({ status: "error", response: { type: "order", data: { statuses: [] } } }),
+  );
+
+  try {
+    await assertRejects(
+      () =>
+        client.trade.submit(
+          {
+            actions: [],
+            nonce: 1,
+            account: "account",
+            signer: "signer",
+            signature: "signature",
+          },
+          { via: "ws" },
+        ),
+      BulkTransactionRejectedError,
+      "Transaction rejected",
+    );
+
+    const response = await client.trade.submit(
+      {
+        actions: [],
+        nonce: 1,
+        account: "account",
+        signer: "signer",
+        signature: "signature",
+      },
+      { via: "ws", throwOnReject: false },
+    );
+    assertEquals(response.status, "error");
   } finally {
     wsPostStub.restore();
   }

@@ -5,6 +5,7 @@ import { normalizeSignedTransaction } from "../../src/signing/normalize_signed_t
 import type { KeychainOrderInput, SignedTransaction } from "../../src/types/trade.ts";
 
 const DUMMY_PRIVATE_KEY = "J1vPZ1J1vPZ1J1vPZ1J1vPZ1J1vPZ1J1vPZ1J1vPZ1J1";
+const TARGET_ACCOUNT_PUBLIC_KEY = "FutbP5VsfSpkEmPi5CYTNxogQbTq6FmCt47PbW6aygRx";
 
 type NativeSignerFixture = {
   pubkey: string;
@@ -84,6 +85,76 @@ Deno.test("KeychainSigner - signs market order as API market action", () => {
       },
     },
   ]);
+});
+
+Deno.test("KeychainSigner - signs target account orders with agent wallet signer", () => {
+  const signer = KeychainSigner.fromPrivateKey(DUMMY_PRIVATE_KEY, TARGET_ACCOUNT_PUBLIC_KEY);
+  const order = toKeychainLimitOrder({
+    symbol: "BTC-USD",
+    side: "buy",
+    price: 100000,
+    size: 0.1,
+  });
+
+  const signed = signer.sign(order);
+
+  assertEquals(signed.account, TARGET_ACCOUNT_PUBLIC_KEY);
+  assertEquals(signed.signer, "JBUKNNfH8HsWadjZhagVbFcxn3XBiHnf2VmHjRXnqwK4");
+  assertEquals(signed.actions, [
+    {
+      l: {
+        c: "BTC-USD",
+        b: true,
+        px: 100000,
+        sz: 0.1,
+        tif: "GTC",
+        r: false,
+        i: false,
+      },
+    },
+  ]);
+  assertEquals(typeof signed.signature, "string");
+});
+
+Deno.test("KeychainSigner - signs target account grouped actions with one nonce", () => {
+  const signer = KeychainSigner.fromPrivateKey(DUMMY_PRIVATE_KEY, TARGET_ACCOUNT_PUBLIC_KEY);
+  const order = toKeychainLimitOrder({
+    symbol: "BTC-USD",
+    side: "buy",
+    price: 100000,
+    size: 0.1,
+  });
+  const cancelAll = toKeychainCancelAll({ symbols: ["BTC-USD"] });
+
+  const signed = signer.signGroup([order, cancelAll]);
+
+  assertEquals(signed.account, TARGET_ACCOUNT_PUBLIC_KEY);
+  assertEquals(signed.signer, "JBUKNNfH8HsWadjZhagVbFcxn3XBiHnf2VmHjRXnqwK4");
+  assertEquals(signed.actions.length, 2);
+  assertEquals(signed.actions[1], { cxa: { c: ["BTC-USD"] } });
+});
+
+Deno.test("KeychainSigner - signs target account actions separately with distinct nonces", () => {
+  const signer = KeychainSigner.fromPrivateKey(DUMMY_PRIVATE_KEY, TARGET_ACCOUNT_PUBLIC_KEY);
+  const first = toKeychainLimitOrder({
+    symbol: "BTC-USD",
+    side: "buy",
+    price: 100000,
+    size: 0.1,
+  });
+  const second = toKeychainLimitOrder({
+    symbol: "ETH-USD",
+    side: "sell",
+    price: 5000,
+    size: 1,
+  });
+
+  const signed = signer.signAll([first, second]);
+
+  assertEquals(signed.length, 2);
+  assertEquals(signed.every((tx) => tx.account === TARGET_ACCOUNT_PUBLIC_KEY), true);
+  assertEquals(signed.every((tx) => tx.signer === "JBUKNNfH8HsWadjZhagVbFcxn3XBiHnf2VmHjRXnqwK4"), true);
+  assertEquals(signed[1].nonce > signed[0].nonce, true);
 });
 
 Deno.test("KeychainSigner - native keychain rejects legacy market order shape without price", () => {

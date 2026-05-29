@@ -1,4 +1,4 @@
-import { assert, assertEquals } from "@std/assert";
+import { assert } from "@std/assert";
 
 const rootEnvExample = new URL("../../.env.example", import.meta.url);
 const readme = new URL("../../README.md", import.meta.url);
@@ -50,12 +50,10 @@ Deno.test("E2E docs match role-specific wallet environment names", async () => {
 Deno.test("agent-wallet client config fact is covered by integration tests", async () => {
   const integrationTest = await Deno.readTextFile(new URL("../integration/client_test.ts", import.meta.url));
 
-  assert(integrationTest.includes("rejects target account signing when native keychain cannot sign it"));
+  assert(integrationTest.includes("signs generated trading actions for target account with agent signer"));
+  assert(integrationTest.includes("batches generated trading actions for target account with agent signer"));
   assert(integrationTest.includes("accountPublicKey: TARGET_ACCOUNT_PUBLIC_KEY"));
-  assertEquals(
-    integrationTest.includes('"target-account signing support"'),
-    true,
-  );
+  assert(integrationTest.includes("DUMMY_SIGNER_PUBLIC_KEY"));
 });
 
 Deno.test("removed account property is not documented or exposed", async () => {

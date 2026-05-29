@@ -795,7 +795,8 @@ export function assertOrderResponseOk(response: OrderResponse): void {
 - target account public key を保持する
 - order input を署名
 - batch input を署名
-- native `bulk-keychain` が target account signing を提供しない場合は、別accountへの署名をlocalで拒否する
+- target account が signer と異なる場合は `bulk-keychain` の prepare/finalize helper で `account` と `signer`
+  を分けて署名する
 - signed transaction を normalize 想定 API:
 
 ```ts
@@ -835,18 +836,16 @@ export class KeychainSigner {
     return this.signActions(inputs);
   }
   signAll(inputs: KeychainOrderInput[]): SignedTransaction[] {
+    if (this.targetAccountPublicKey && this.targetAccountPublicKey !== this.nativeSigner.pubkey) {
+      return inputs.map((input) => this.signPreparedTargetAccountActions([input]));
+    }
     return this.nativeSigner.signAll(inputs).map(normalizeSignedTransaction);
   }
   private signActions(inputs: KeychainOrderInput[]): SignedTransaction {
-    this.assertCanSignTargetAccount();
-    return normalizeSignedTransaction(
-      this.nativeSigner.signOrder(inputs, this.nextNonce()),
-    );
-  }
-  private assertCanSignTargetAccount(): void {
     if (this.targetAccountPublicKey && this.targetAccountPublicKey !== this.nativeSigner.pubkey) {
-      throw new Error("target-account signing support is required");
+      return this.signPreparedTargetAccountActions(inputs);
     }
+    return normalizeSignedTransaction(this.nativeSigner.signOrder(inputs, this.nextNonce()));
   }
 }
 ```

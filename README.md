@@ -104,9 +104,8 @@ if (!accountPublicKey) throw new Error("privateKey is required for account-scope
 ```
 
 When signing for a main wallet through its registered agent wallet, pass `AGENT_WALLET_PRIVATE_KEY` as `privateKey` and
-the target `MAIN_WALLET_PUBLIC_KEY` as `accountPublicKey`. Target-account order signing depends on native
-`bulk-keychain` support for signing that target account; unsupported native builds fail before submitting an invalid
-signature.
+the target `MAIN_WALLET_PUBLIC_KEY` as `accountPublicKey`. Order placement, market orders, cancel, cancel-all, and batch
+submission then use `account = MAIN_WALLET_PUBLIC_KEY` and `signer = derived agent wallet public key`.
 
 ```typescript
 const client = new BulkClient({

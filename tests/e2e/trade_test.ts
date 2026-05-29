@@ -22,7 +22,7 @@ Deno.test("E2E: Trade - Limit Order Flow", async () => {
   const order = await client.trade.placeLimitOrder({
     symbol: "BTC-USD",
     side: "buy",
-    price: 50000,
+    price: 50000.5,
     size: 0.001,
     tif: "GTC",
   });

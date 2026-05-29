@@ -3,7 +3,11 @@ import { delay } from "@std/async/delay";
 import { WsClient } from "../../src/ws/ws_client.ts";
 
 class MockWebSocket extends EventTarget {
-  readyState: number = WebSocket.OPEN;
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  readyState: number = MockWebSocket.OPEN;
   url: string;
   sent: string[] = [];
   onopen: ((ev: Event) => void) | null = null;
@@ -26,7 +30,7 @@ class MockWebSocket extends EventTarget {
   }
 
   close(): void {
-    this.readyState = WebSocket.CLOSED;
+    this.readyState = MockWebSocket.CLOSED;
     const ev = new CloseEvent("close");
     this.dispatchEvent(ev);
     if (this.onclose) this.onclose(ev);
@@ -343,6 +347,211 @@ Deno.test("WsClient - post and handleMessage", async () => {
 
     const response = await postPromise;
     assertEquals(response.status, "ok");
+  } finally {
+    globalThis.WebSocket = originalWebSocket;
+  }
+});
+
+Deno.test("WsClient - id-less error rejects pending post immediately", async () => {
+  const originalWebSocket = globalThis.WebSocket;
+  // deno-lint-ignore no-explicit-any
+  let lastMock: any = null;
+  globalThis.WebSocket = class extends MockWebSocket {
+    constructor(url: string) {
+      super(url);
+      lastMock = this;
+    }
+  } as unknown as typeof WebSocket;
+
+  try {
+    const client = new WsClient({ url: "ws://localhost:8080", timeoutMs: 1000 });
+    const promise = client.post({ actions: [], signature: "sig" } as unknown as never);
+
+    await delay(20);
+    lastMock?.simulateMessage({
+      type: "error",
+      error: {
+        message: "Invalid request format",
+        code: 400,
+      },
+    });
+
+    await assertRejects(() => promise, Error, "Invalid request format");
+  } finally {
+    globalThis.WebSocket = originalWebSocket;
+  }
+});
+
+Deno.test("WsClient - post stringifies order decimal fields for WS payloads only", async () => {
+  const originalWebSocket = globalThis.WebSocket;
+  // deno-lint-ignore no-explicit-any
+  let lastMock: any = null;
+  globalThis.WebSocket = class extends MockWebSocket {
+    constructor(url: string) {
+      super(url);
+      lastMock = this;
+    }
+  } as unknown as typeof WebSocket;
+
+  try {
+    const client = new WsClient({ url: "ws://localhost:8080", timeoutMs: 1000 });
+    const tx = {
+      actions: [
+        { l: { c: "BTC-USD", b: true, px: 100000.5, sz: 0.1, tif: "GTC", r: false, i: false } },
+        { m: { c: "ETH-USD", b: false, sz: 1.25, r: true, i: false } },
+        { transfer: { marginAmount: 100.5 } },
+      ],
+      nonce: 1,
+      account: "account",
+      signer: "signer",
+      signature: "sig",
+    };
+    const promise = client.post(tx);
+
+    await delay(20);
+    const sent = JSON.parse(lastMock.sent[0]);
+    assertEquals(sent.request.payload.actions[0].l.px, "100000.5");
+    assertEquals(sent.request.payload.actions[0].l.sz, "0.1");
+    assertEquals(sent.request.payload.actions[1].m.sz, "1.25");
+    assertEquals(sent.request.payload.actions[2].transfer.marginAmount, 100.5);
+    const firstAction = tx.actions[0] as { l: { px: number } };
+    assertEquals(firstAction.l.px, 100000.5);
+
+    lastMock.simulateMessage({
+      type: "post",
+      id: sent.id,
+      data: {
+        payload: { status: "ok", response: { type: "order", data: { statuses: [] } } },
+      },
+    });
+
+    await promise;
+  } finally {
+    globalThis.WebSocket = originalWebSocket;
+  }
+});
+
+Deno.test("WsClient - post waits for an in-flight connection before sending", async () => {
+  const originalWebSocket = globalThis.WebSocket;
+  class SlowOpenWebSocket extends EventTarget {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSING = 2;
+    static readonly CLOSED = 3;
+    readyState: number = SlowOpenWebSocket.CONNECTING;
+    url: string;
+    sent: string[] = [];
+    onopen: ((ev: Event) => void) | null = null;
+    onclose: ((ev: CloseEvent) => void) | null = null;
+    onmessage: ((ev: MessageEvent) => void) | null = null;
+    onerror: ((ev: Event) => void) | null = null;
+
+    constructor(url: string) {
+      super();
+      this.url = url;
+    }
+
+    send(data: string): void {
+      this.sent.push(data);
+    }
+
+    close(): void {
+      this.readyState = SlowOpenWebSocket.CLOSED;
+      const ev = new CloseEvent("close");
+      this.dispatchEvent(ev);
+      if (this.onclose) this.onclose(ev);
+    }
+
+    simulateMessage(data: unknown): void {
+      const ev = new MessageEvent("message", { data: JSON.stringify(data) });
+      this.dispatchEvent(ev);
+      if (this.onmessage) this.onmessage(ev);
+    }
+
+    open(): void {
+      this.readyState = SlowOpenWebSocket.OPEN;
+      const ev = new Event("open");
+      this.dispatchEvent(ev);
+      if (this.onopen) this.onopen(ev);
+    }
+  }
+  let lastMock = null as SlowOpenWebSocket | null;
+  globalThis.WebSocket = class extends SlowOpenWebSocket {
+    constructor(url: string) {
+      super(url);
+      lastMock = this;
+    }
+  } as unknown as typeof WebSocket;
+
+  try {
+    const client = new WsClient({ url: "ws://localhost:8080", timeoutMs: 1000 });
+    const connecting = client.connect();
+    const postPromise = client.post({ actions: [], signature: "sig" } as unknown as never);
+
+    await delay(20);
+    assertEquals(lastMock?.sent.length, 0);
+
+    lastMock?.open();
+    await connecting;
+    await delay(20);
+    assertEquals(lastMock?.sent.length, 1);
+
+    const mock = lastMock;
+    if (mock === null) throw new Error("Expected a WebSocket instance");
+    const sent = JSON.parse(mock.sent[0]);
+    mock.simulateMessage({
+      type: "post",
+      id: sent.id,
+      data: {
+        payload: { status: "ok", response: { type: "order", data: { statuses: [] } } },
+      },
+    });
+    await postPromise;
+  } finally {
+    globalThis.WebSocket = originalWebSocket;
+  }
+});
+
+Deno.test("WsClient - serializes concurrent posts", async () => {
+  const originalWebSocket = globalThis.WebSocket;
+  // deno-lint-ignore no-explicit-any
+  let lastMock: any = null;
+  globalThis.WebSocket = class extends MockWebSocket {
+    constructor(url: string) {
+      super(url);
+      lastMock = this;
+    }
+  } as unknown as typeof WebSocket;
+
+  try {
+    const client = new WsClient({ url: "ws://localhost:8080", timeoutMs: 1000 });
+    const first = client.post({ actions: [{ l: { px: 1, sz: 1 } }], signature: "sig" } as unknown as never);
+    const second = client.post({ actions: [{ m: { sz: 2 } }], signature: "sig" } as unknown as never);
+
+    await delay(20);
+    assertEquals(lastMock?.sent.length, 1);
+
+    const firstSent = JSON.parse(lastMock.sent[0]);
+    lastMock.simulateMessage({
+      type: "post",
+      id: firstSent.id,
+      data: {
+        payload: { status: "ok", response: { type: "order", data: { statuses: [] } } },
+      },
+    });
+    await first;
+    await delay(20);
+
+    assertEquals(lastMock?.sent.length, 2);
+    const secondSent = JSON.parse(lastMock.sent[1]);
+    lastMock.simulateMessage({
+      type: "post",
+      id: secondSent.id,
+      data: {
+        payload: { status: "ok", response: { type: "order", data: { statuses: [] } } },
+      },
+    });
+    await second;
   } finally {
     globalThis.WebSocket = originalWebSocket;
   }
