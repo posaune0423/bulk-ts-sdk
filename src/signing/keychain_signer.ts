@@ -1,4 +1,3 @@
-import { encodeBase58 } from "@std/encoding/base58";
 import { Buffer } from "node:buffer";
 import { createPrivateKey, sign as signMessage } from "node:crypto";
 import {
@@ -15,6 +14,7 @@ import type {
   KeychainSignInput,
   SignedTransaction,
 } from "../types/trade.ts";
+import { encodeBase58 } from "../utils/base58.ts";
 
 // RFC 8410 PKCS#8 header for a 32-byte Ed25519 seed. bulk-keychain can prepare
 // target-account messages, but its TS NativeSigner cannot sign those prepared
